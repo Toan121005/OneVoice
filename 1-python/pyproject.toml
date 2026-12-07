@@ -1,0 +1,24 @@
+[project]
+name = "onevoice-backend"
+version = "0.1.0"
+description = "OneVoice local TTS API supporting Kokoro-82M (English) and VieNeu-TTS (Vietnamese)"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "python-multipart>=0.0.9",
+    "kokoro>=0.9.4",
+    "vieneu",
+    "soundfile",
+    "numpy",
+    "torch",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126" }
