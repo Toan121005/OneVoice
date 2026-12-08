@@ -9,12 +9,20 @@ from pydantic import BaseModel, Field
 
 from tts import SAMPLE_RATE as KOKORO_SAMPLE_RATE, synthesize_wav_bytes
 from vieneu_service import clone_voice, list_vietnamese_voices, synthesize_vieneu_wav_bytes
+from stt_service import transcribe_audio_bytes
 
 app = FastAPI(
     title="OneVoice TTS API",
     description="Local Text-to-Speech API powered by Kokoro-82M (English) and VieNeu-TTS (Vietnamese).",
     version="2.0.0",
 )
+def dev() -> None:
+    """Run FastAPI development server with uvicorn."""
+    import uvicorn
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+
+
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -137,3 +145,29 @@ async def generate_speech(payload: TTSRequest) -> Response:
             "Content-Disposition": 'inline; filename="speech.wav"',
         },
     )
+
+
+@app.post("/api/stt/transcribe")
+async def transcribe_speech(
+    audio_file: UploadFile = File(..., description="Audio file (.wav, .mp3, .m4a, etc.)."),
+    language: str = Form(default="auto", description="Language: 'auto', 'vi', or 'en'."),
+    model_size: str = Form(default="small", description="Whisper model: 'tiny', 'base', 'small', or 'medium'."),
+    split_mode: str = Form(default="sentence", description="Subtitle line split mode: 'sentence' or 'words'."),
+    max_words: int = Form(default=8, description="Max words per subtitle line when split_mode='words'."),
+) -> dict:
+    """Transcribe uploaded audio into timestamped subtitle segments and .srt content."""
+    audio_bytes = await audio_file.read()
+    try:
+        return await run_in_threadpool(
+            transcribe_audio_bytes,
+            audio_bytes=audio_bytes,
+            filename=audio_file.filename or "audio.wav",
+            language=language,
+            model_size=model_size,
+            split_mode=split_mode,
+            max_words=max_words,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Transcription failed: {exc}") from exc

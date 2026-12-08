@@ -1,6 +1,8 @@
 import type {
   CloneVoicePayload,
   HealthResponse,
+  TranscribePayload,
+  TranscribeResponse,
   TTSRequest,
   VoiceOption,
   VoicesResponse,
@@ -73,4 +75,26 @@ export async function cloneVoice(payload: CloneVoicePayload): Promise<VoiceOptio
 
   const data = (await response.json()) as { voice: VoiceOption };
   return data.voice;
+}
+
+export async function transcribeAudio(payload: TranscribePayload): Promise<TranscribeResponse> {
+  const formData = new FormData();
+  formData.append('audio_file', payload.audio_file);
+  formData.append('language', payload.language);
+  formData.append('model_size', payload.model_size);
+  formData.append('split_mode', payload.split_mode);
+  if (payload.max_words !== undefined) {
+    formData.append('max_words', String(payload.max_words));
+  }
+
+  const response = await fetch(`${API_BASE_URL}/api/stt/transcribe`, {
+    method: 'POST',
+    body: formData,
+  });
+
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response));
+  }
+
+  return (await response.json()) as TranscribeResponse;
 }

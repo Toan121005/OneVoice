@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Volume2, FileAudio } from 'lucide-react';
 import { checkHealth, cloneVoice, fetchVoices, synthesizeSpeech } from './api/ttsApi';
+import { SttTab } from './components/SttTab';
 import type { HealthResponse, LanguageOption, VoiceOption } from './types/tts';
 import './App.css';
 
@@ -22,6 +24,9 @@ const SAMPLE_TEXT_VI =
   'Xin chào! Đây là hệ thống OneVoice tích hợp VieNeu-TTS chạy trên GPU NVIDIA RTX.';
 
 export function App() {
+  const [activeTab, setActiveTab] = useState<'tts' | 'stt'>('tts');
+  const [lastTtsAudio, setLastTtsAudio] = useState<{ blob: Blob; filename: string } | null>(null);
+
   const [text, setText] = useState(SAMPLE_TEXT_EN);
   const [languages, setLanguages] = useState<LanguageOption[]>(DEFAULT_LANGUAGES);
   const [voices, setVoices] = useState<VoiceOption[]>(DEFAULT_VOICES);
@@ -137,6 +142,10 @@ export function App() {
         voice,
         speed,
       });
+      setLastTtsAudio({
+        blob: wavBlob,
+        filename: `onevoice-${voice || 'speech'}.wav`,
+      });
       const nextUrl = URL.createObjectURL(wavBlob);
       setAudioUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
@@ -205,8 +214,10 @@ export function App() {
       <main className="card">
         <header className="header">
           <div>
-            <h1>OneVoice TTS</h1>
-            <p className="subtitle">Kokoro-82M (English) &amp; VieNeu-TTS (Tiếng Việt)</p>
+            <h1>OneVoice Studio</h1>
+            <p className="subtitle">
+              Kokoro-82M &amp; VieNeu-TTS (TTS / Voice Clone) · Faster-Whisper (STT)
+            </p>
           </div>
           <span
             className={`status-badge ${
@@ -216,6 +227,30 @@ export function App() {
             {statusLabel}
           </span>
         </header>
+
+        <nav className="nav-tabs" aria-label="Chức năng chính">
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'tts' ? 'active' : ''}`}
+            onClick={() => setActiveTab('tts')}
+          >
+            <Volume2 size={17} />
+            Text-to-Speech
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'stt' ? 'active' : ''}`}
+            onClick={() => setActiveTab('stt')}
+          >
+            <FileAudio size={17} />
+            Speech-to-Text (Phụ đề)
+          </button>
+        </nav>
+
+        {activeTab === 'stt' ? (
+          <SttTab lastTtsAudio={lastTtsAudio} />
+        ) : (
+          <>
 
         <form onSubmit={handleSubmit} className="form">
           <div className="field">
@@ -392,6 +427,8 @@ export function App() {
               </button>
             </form>
           </section>
+        )}
+          </>
         )}
       </main>
     </div>

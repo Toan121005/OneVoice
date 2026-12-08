@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=61.0.0"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "onevoice-backend"
 version = "0.1.0"
@@ -13,7 +17,11 @@ dependencies = [
     "soundfile",
     "numpy",
     "torch",
+    "faster-whisper>=1.1.0",
 ]
+
+[project.scripts]
+dev = "main:dev"
 
 [[tool.uv.index]]
 name = "pytorch-cu126"
@@ -22,3 +30,8 @@ explicit = true
 
 [tool.uv.sources]
 torch = { index = "pytorch-cu126" }
+
+[tool.setuptools]
+py-modules = ["main", "tts", "vieneu_service", "stt_service"]
+
+

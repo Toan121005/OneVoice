@@ -1,0 +1,2 @@
+- NEVER launch the browser subagent, Playwright, or open any web page automatically to test the UI.
+- Always let the user manually test the frontend in their own browser.
