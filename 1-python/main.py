@@ -10,6 +10,11 @@ from pydantic import BaseModel, Field
 from tts import SAMPLE_RATE as KOKORO_SAMPLE_RATE, synthesize_wav_bytes
 from vieneu_service import clone_voice, list_vietnamese_voices, synthesize_vieneu_wav_bytes
 from stt_service import transcribe_audio_bytes
+from image_service import (
+    generate_image_from_comfyui,
+    inpaint_image_bytes,
+    upscale_image_bytes,
+)
 
 app = FastAPI(
     title="OneVoice TTS API",
@@ -63,6 +68,21 @@ class TTSRequest(BaseModel):
     lang_code: str = Field(default="a", min_length=1, max_length=4, description="Language code ('a', 'b', or 'vi').")
     voice: str = Field(default="af_heart", min_length=1, max_length=128, description="Voice preset or cloned voice ID.")
     speed: float = Field(default=1.0, ge=0.5, le=2.0, description="Speech speed multiplier (Kokoro only).")
+
+
+class ImageGenerateRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=3000, description="Scene prompt for 2D illustration.")
+    seed: int | None = Field(default=None, description="Optional random seed.")
+
+
+class ScenePromptItem(BaseModel):
+    id: str = Field(..., min_length=1, max_length=128, description="Scene identifier.")
+    prompt: str = Field(..., min_length=1, max_length=3000, description="Scene prompt.")
+    seed: int | None = Field(default=None, description="Optional random seed.")
+
+
+class ImageBatchRequest(BaseModel):
+    scenes: list[ScenePromptItem] = Field(..., min_length=1, max_length=30, description="List of scenes to generate.")
 
 
 @app.get("/health")
@@ -171,3 +191,90 @@ async def transcribe_speech(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Transcription failed: {exc}") from exc
+
+
+@app.post("/api/images/generate")
+async def generate_single_image(payload: ImageGenerateRequest) -> dict:
+    """Generate a single 2D flat editorial illustration via local ComfyUI."""
+    try:
+        return await run_in_threadpool(
+            generate_image_from_comfyui,
+            prompt=payload.prompt,
+            seed=payload.seed,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Image generation failed: {exc}") from exc
+
+
+@app.post("/api/images/generate-batch")
+async def generate_batch_images(payload: ImageBatchRequest) -> dict:
+    """Generate 2D illustrations sequentially for a list of scenes via local ComfyUI."""
+    results = []
+    for scene in payload.scenes:
+        try:
+            generated = await run_in_threadpool(
+                generate_image_from_comfyui,
+                prompt=scene.prompt,
+                seed=scene.seed,
+            )
+            results.append({"id": scene.id, "status": "ok", **generated})
+        except Exception as exc:
+            results.append({"id": scene.id, "status": "error", "error": str(exc)})
+    return {"results": results}
+
+
+@app.post("/api/images/inpaint")
+async def inpaint_image(
+    image_file: UploadFile = File(..., description="Source image file (PNG/JPG)."),
+    mask_file: UploadFile = File(..., description="Binary mask image (white = remove, black = keep)."),
+) -> Response:
+    """Remove unwanted brushed objects from an image using SimpleLaMa inpainting."""
+    image_bytes = await image_file.read()
+    mask_bytes = await mask_file.read()
+    try:
+        out_bytes = await run_in_threadpool(
+            inpaint_image_bytes,
+            image_bytes=image_bytes,
+            mask_bytes=mask_bytes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Inpainting failed: {exc}") from exc
+
+    return Response(
+        content=out_bytes,
+        media_type="image/png",
+        headers={"Content-Disposition": 'inline; filename="inpainted.png"'},
+    )
+
+
+@app.post("/api/images/upscale")
+async def upscale_image(
+    image_file: UploadFile = File(..., description="Source image file (PNG/JPG)."),
+    scale: int = Form(default=2, description="Upscale factor (2 to 4)."),
+) -> Response:
+    """Upscale an illustration by 2x (default) with crisp resampling."""
+    image_bytes = await image_file.read()
+    try:
+        out_bytes = await run_in_threadpool(
+            upscale_image_bytes,
+            image_bytes=image_bytes,
+            scale=scale,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Upscaling failed: {exc}") from exc
+
+    return Response(
+        content=out_bytes,
+        media_type="image/png",
+        headers={"Content-Disposition": 'inline; filename="upscaled.png"'},
+    )

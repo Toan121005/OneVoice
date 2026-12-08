@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Volume2, FileAudio } from 'lucide-react';
+import { Volume2, FileAudio, Image as ImageIcon } from 'lucide-react';
 import { checkHealth, cloneVoice, fetchVoices, synthesizeSpeech } from './api/ttsApi';
 import { SttTab } from './components/SttTab';
+import { ImageStudioTab } from './components/ImageStudioTab';
 import type { HealthResponse, LanguageOption, VoiceOption } from './types/tts';
 import './App.css';
 
@@ -24,7 +25,7 @@ const SAMPLE_TEXT_VI =
   'Xin chào! Đây là hệ thống OneVoice tích hợp VieNeu-TTS chạy trên GPU NVIDIA RTX.';
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<'tts' | 'stt'>('tts');
+  const [activeTab, setActiveTab] = useState<'tts' | 'stt' | 'images'>('tts');
   const [lastTtsAudio, setLastTtsAudio] = useState<{ blob: Blob; filename: string } | null>(null);
 
   const [text, setText] = useState(SAMPLE_TEXT_EN);
@@ -245,10 +246,20 @@ export function App() {
             <FileAudio size={17} />
             Speech-to-Text (Phụ đề)
           </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'images' ? 'active' : ''}`}
+            onClick={() => setActiveTab('images')}
+          >
+            <ImageIcon size={17} />
+            Studio Hình ảnh (2D)
+          </button>
         </nav>
 
         {activeTab === 'stt' ? (
           <SttTab lastTtsAudio={lastTtsAudio} />
+        ) : activeTab === 'images' ? (
+          <ImageStudioTab />
         ) : (
           <>
 
