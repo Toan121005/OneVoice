@@ -102,14 +102,25 @@ export function App() {
 
   useEffect(() => {
     let active = true;
+    let retryTimer: number | undefined;
 
     async function loadInitialData() {
       const healthData = await checkHealth();
       if (!active) return;
+
+      if (!healthData) {
+        setHealth(null);
+        setApiChecked(true);
+        // Auto-retry every 2.5s while Backend PyTorch/CUDA is warming up
+        retryTimer = window.setTimeout(() => {
+          if (active) void loadInitialData();
+        }, 2500);
+        return;
+      }
+
       setHealth(healthData);
       setApiChecked(true);
-
-      if (!healthData) return;
+      setProjectError(null);
       await refreshProjectsList();
 
       try {
@@ -129,6 +140,9 @@ export function App() {
     void loadInitialData();
     return () => {
       active = false;
+      if (retryTimer !== undefined) {
+        window.clearTimeout(retryTimer);
+      }
     };
   }, []);
 
