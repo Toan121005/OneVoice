@@ -102,3 +102,57 @@ export async function upscaleImage(imageUrl: string, scale = 2): Promise<string>
   const outBlob = await response.blob();
   return await blobToDataUrl(outBlob);
 }
+
+export interface RemotionExportPayload {
+  scenes: Array<{ title: string; imageUrl: string }>;
+  audioBlob?: Blob | null;
+  srtText?: string | null;
+  characterIdleFile?: File | null;
+  characterTalkFile?: File | null;
+}
+
+export interface RemotionExportResponse {
+  status: string;
+  assets_dir: string;
+  exported_scenes: number;
+}
+
+export async function exportToRemotionProject(
+  payload: RemotionExportPayload,
+): Promise<RemotionExportResponse> {
+  const formData = new FormData();
+
+  const titles: string[] = [];
+  for (let i = 0; i < payload.scenes.length; i++) {
+    const scene = payload.scenes[i];
+    const imgBlob = await dataUrlToBlob(scene.imageUrl);
+    formData.append('background_files', imgBlob, `scene-${i + 1}.png`);
+    titles.push(scene.title || `Cảnh ${i + 1}`);
+  }
+  formData.append('scene_titles', JSON.stringify(titles));
+
+  if (payload.audioBlob) {
+    formData.append('audio_file', payload.audioBlob, 'voice.wav');
+  }
+  if (payload.srtText && payload.srtText.trim()) {
+    const srtBlob = new Blob([payload.srtText], { type: 'text/plain;charset=utf-8' });
+    formData.append('srt_file', srtBlob, 'subtitles.srt');
+  }
+  if (payload.characterIdleFile) {
+    formData.append('character_idle_file', payload.characterIdleFile);
+  }
+  if (payload.characterTalkFile) {
+    formData.append('character_talk_file', payload.characterTalkFile);
+  }
+
+  const response = await fetch(`${API_BASE_URL}/api/remotion/export-project`, {
+    method: 'POST',
+    body: formData,
+  });
+
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response));
+  }
+
+  return (await response.json()) as RemotionExportResponse;
+}

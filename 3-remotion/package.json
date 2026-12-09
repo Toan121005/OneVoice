@@ -1,0 +1,23 @@
+{
+  "name": "onevoice-remotion",
+  "version": "1.0.0",
+  "description": "Automated 9:16 2D video assembly for OneVoice Studio using Remotion",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/ensure-placeholders.mjs && remotion studio",
+    "build": "node scripts/ensure-placeholders.mjs && remotion render OneVoiceVideo out/onevoice-video.mp4",
+    "postinstall": "node scripts/ensure-placeholders.mjs"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.242",
+    "@remotion/media-utils": "^4.0.242",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.242"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.7",
+    "typescript": "^5.7.2"
+  }
+}

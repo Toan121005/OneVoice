@@ -5,6 +5,9 @@
 		},
 		{
 			"path": "2-frontend"
+		},
+		{
+			"path": "3-remotion"
 		}
 	]
 }

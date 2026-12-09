@@ -1,14 +1,37 @@
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 
 :root {
+  color-scheme: dark;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 1.55;
   font-weight: 400;
-  color: #0f172a;
-  background-color: #f8fafc;
+  color: #f4f4f5;
+  background-color: #0a0a0d;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+
+  --bg-canvas: #0a0a0d;
+  --bg-surface: #141419;
+  --bg-elevated: #1d1d24;
+  --bg-input: #0e0e12;
+  --bg-hover: #25252f;
+  --border-subtle: #272731;
+  --border-strong: #3a3a48;
+
+  --text-pure: #ffffff;
+  --text-primary: #f4f4f5;
+  --text-secondary: #b8b8c4;
+  --text-muted: #8e8e9d;
+
+  --accent-gold: #f59e0b;
+  --accent-gold-bright: #fbbf24;
+  --accent-gold-soft: rgba(245, 158, 11, 0.16);
+  --accent-indigo: #6366f1;
+  --accent-sky: #38bdf8;
+  --accent-green: #22c55e;
+  --accent-red: #ef4444;
 }
 
 * {
@@ -18,5 +41,24 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: radial-gradient(circle at 50% 0%, rgba(99, 102, 241, 0.08) 0%, rgba(248, 250, 252, 0) 70%), #f8fafc;
+  color: var(--text-primary);
+  background-color: var(--bg-canvas);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #32323e;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #4a4a5a;
 }

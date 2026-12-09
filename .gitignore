@@ -9,3 +9,9 @@ output/
 npm-cache/
 *.egg-info/
 *.tsbuildinfo
+
+# Local runtime project data, cloned voice WAVs, and rendered MP4 videos
+1-python/projects/
+1-python/cloned_voices/
+3-remotion/out/
+3-remotion/public/assets/

@@ -7,6 +7,7 @@ import {
 } from 'react';
 import {
   Check,
+  Clapperboard,
   Download,
   Eraser,
   Image as ImageIcon,
@@ -21,8 +22,18 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { generateSingleImage, inpaintImage, upscaleImage } from '../api/imageApi';
+import {
+  exportToRemotionProject,
+  generateSingleImage,
+  inpaintImage,
+  upscaleImage,
+} from '../api/imageApi';
 import type { SceneItem } from '../types/image';
+
+interface ImageStudioTabProps {
+  lastTtsAudio?: { blob: Blob; filename: string } | null;
+  lastSrtContent?: string | null;
+}
 
 const INITIAL_SCENES: SceneItem[] = [
   {
@@ -58,10 +69,19 @@ function downloadImage(dataUrl: string, filename: string) {
   link.remove();
 }
 
-export function ImageStudioTab() {
+export function ImageStudioTab({ lastTtsAudio = null, lastSrtContent = null }: ImageStudioTabProps) {
   const [scenes, setScenes] = useState<SceneItem[]>(INITIAL_SCENES);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
+
+  // Remotion export state
+  const [customAudioFile, setCustomAudioFile] = useState<File | null>(null);
+  const [customSrtFile, setCustomSrtFile] = useState<File | null>(null);
+  const [charIdleFile, setCharIdleFile] = useState<File | null>(null);
+  const [charTalkFile, setCharTalkFile] = useState<File | null>(null);
+  const [isExportingRemotion, setIsExportingRemotion] = useState(false);
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // Preview & Brush Modal state
   const [activeSceneId, setActiveSceneId] = useState<string | null>(null);
@@ -362,6 +382,47 @@ export function ImageStudioTab() {
     clearMaskCanvas();
   };
 
+  const approvedScenes = scenes.filter((s) => s.reviewStatus === 'approved' && s.imageUrl);
+  const exportableScenes =
+    approvedScenes.length > 0 ? approvedScenes : scenes.filter((s) => s.imageUrl);
+
+  const handleExportRemotion = async () => {
+    if (exportableScenes.length === 0) {
+      setExportError('Cần ít nhất 1 ảnh phân cảnh đã tạo để xuất sang Remotion Studio.');
+      return;
+    }
+
+    setExportError(null);
+    setExportMessage(null);
+    setIsExportingRemotion(true);
+
+    try {
+      const srtText = customSrtFile ? await customSrtFile.text() : lastSrtContent;
+      const audioBlob = customAudioFile ?? lastTtsAudio?.blob ?? null;
+
+      const res = await exportToRemotionProject({
+        scenes: exportableScenes.map((s) => ({
+          title: s.title,
+          imageUrl: s.imageUrl!,
+        })),
+        audioBlob,
+        srtText,
+        characterIdleFile: charIdleFile,
+        characterTalkFile: charTalkFile,
+      });
+
+      setExportMessage(
+        `Đã xuất ${res.exported_scenes} cảnh sang Remotion (${res.assets_dir}). Bạn có thể chạy npm run dev trong thư mục 3-remotion để xem trước!`,
+      );
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : 'Xuất sang Remotion Studio thất bại.',
+      );
+    } finally {
+      setIsExportingRemotion(false);
+    }
+  };
+
   return (
     <div className="image-studio">
       {/* Khu vực nhập danh sách phân cảnh */}
@@ -534,6 +595,90 @@ export function ImageStudioTab() {
             </article>
           ))}
         </div>
+      </section>
+
+      {/* Xuất sang Remotion Studio */}
+      <section className="remotion-export-panel">
+        <div className="label-row">
+          <div>
+            <h2 className="section-title">Xuất dựng video tự động (Remotion 9:16)</h2>
+            <p className="section-hint">
+              Đẩy {exportableScenes.length} ảnh{' '}
+              {approvedScenes.length > 0 ? 'đã duyệt' : 'đã tạo'}, giọng đọc (.wav), phụ đề (.srt) và
+              nhân vật PNG sang <code>3-remotion/public/assets/</code>.
+            </p>
+          </div>
+        </div>
+
+        <div className="remotion-inputs-grid">
+          <div className="field">
+            <label htmlFor="remotion-audio">
+              Giọng đọc (.wav){' '}
+              {lastTtsAudio && !customAudioFile ? '· Đang dùng audio TTS vừa tạo' : ''}
+            </label>
+            <input
+              id="remotion-audio"
+              type="file"
+              accept=".wav,audio/wav"
+              onChange={(e) => setCustomAudioFile(e.target.files?.[0] ?? null)}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="remotion-srt">
+              Phụ đề (.srt){' '}
+              {lastSrtContent && !customSrtFile ? '· Đang dùng phụ đề STT vừa tạo' : ''}
+            </label>
+            <input
+              id="remotion-srt"
+              type="file"
+              accept=".srt,text/plain"
+              onChange={(e) => setCustomSrtFile(e.target.files?.[0] ?? null)}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="remotion-char-idle">Nhân vật ngậm miệng (PNG tách nền)</label>
+            <input
+              id="remotion-char-idle"
+              type="file"
+              accept="image/png"
+              onChange={(e) => setCharIdleFile(e.target.files?.[0] ?? null)}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="remotion-char-talk">Nhân vật mở miệng (PNG tách nền)</label>
+            <input
+              id="remotion-char-talk"
+              type="file"
+              accept="image/png"
+              onChange={(e) => setCharTalkFile(e.target.files?.[0] ?? null)}
+            />
+          </div>
+        </div>
+
+        {exportError && <div className="error-banner">{exportError}</div>}
+        {exportMessage && <div className="success-banner">{exportMessage}</div>}
+
+        <button
+          type="button"
+          className="remotion-export-btn"
+          onClick={() => void handleExportRemotion()}
+          disabled={isExportingRemotion || exportableScenes.length === 0}
+        >
+          {isExportingRemotion ? (
+            <>
+              <Loader2 size={18} className="spin" />
+              Đang xuất tài nguyên sang Remotion...
+            </>
+          ) : (
+            <>
+              <Clapperboard size={18} />
+              Xuất sang Remotion Studio ({exportableScenes.length} ảnh)
+            </>
+          )}
+        </button>
       </section>
 
       {/* Preview Modal + Brush Inpaint + Undo + Upscale */}

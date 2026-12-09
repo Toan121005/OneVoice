@@ -1,38 +1,69 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Volume2, FileAudio, Image as ImageIcon } from 'lucide-react';
+import {
+  ArrowLeft,
+  Clapperboard,
+  Eye,
+  FileAudio,
+  Film,
+  Globe,
+  Mic,
+} from 'lucide-react';
 import { checkHealth, cloneVoice, fetchVoices, synthesizeSpeech } from './api/ttsApi';
+import {
+  createProject,
+  deleteProject,
+  getProject,
+  listProjects,
+} from './api/projectApi';
+import { ExportedLibraryView } from './components/ExportedLibraryView';
+import { HomePage } from './components/HomePage';
+import { ReviewStudioTab } from './components/ReviewStudioTab';
+import { StoryWorkspaceTab } from './components/StoryWorkspaceTab';
 import { SttTab } from './components/SttTab';
-import { ImageStudioTab } from './components/ImageStudioTab';
+import { UI_TEXT, type UiLang } from './i18n';
+import type { OneVoiceProject, ProjectSummary } from './types/project';
 import type { HealthResponse, LanguageOption, VoiceOption } from './types/tts';
-import './App.css';
+import './studio.css';
 
 const DEFAULT_LANGUAGES: LanguageOption[] = [
+  { code: 'vi', label: 'Tiếng Việt (VieNeu-TTS)', engine: 'vieneu' },
   { code: 'a', label: 'English (US — Kokoro-82M)', engine: 'kokoro' },
   { code: 'b', label: 'English (UK — Kokoro-82M)', engine: 'kokoro' },
-  { code: 'vi', label: 'Tiếng Việt (VieNeu-TTS)', engine: 'vieneu' },
 ];
 
 const DEFAULT_VOICES: VoiceOption[] = [
   { id: 'af_heart', label: 'Heart (US Female)', lang_code: 'a', engine: 'kokoro', is_cloned: false },
   { id: 'af_bella', label: 'Bella (US Female)', lang_code: 'a', engine: 'kokoro', is_cloned: false },
-  { id: 'am_adam', label: 'Adam (US Male)', lang_code: 'a', engine: 'kokoro', is_cloned: false },
-  { id: 'bf_emma', label: 'Emma (UK Female)', lang_code: 'b', engine: 'kokoro', is_cloned: false },
 ];
 
-const SAMPLE_TEXT_EN =
-  'Hello! This is OneVoice running Kokoro 82M through FastAPI and React TypeScript.';
 const SAMPLE_TEXT_VI =
   'Xin chào! Đây là hệ thống OneVoice tích hợp VieNeu-TTS chạy trên GPU NVIDIA RTX.';
 
+type ViewMode = 'home' | 'project' | 'exports' | 'voices' | 'stt';
+type ProjectStep = 'script' | 'review';
+
 export function App() {
-  const [activeTab, setActiveTab] = useState<'tts' | 'stt' | 'images'>('tts');
+  const [uiLang, setUiLang] = useState<UiLang>(() => {
+    const saved = window.localStorage.getItem('onevoice_ui_lang');
+    return saved === 'en' ? 'en' : 'vi';
+  });
+  const t = UI_TEXT[uiLang];
+
+  const [viewMode, setViewMode] = useState<ViewMode>('home');
+  const [projectStep, setProjectStep] = useState<ProjectStep>('script');
   const [lastTtsAudio, setLastTtsAudio] = useState<{ blob: Blob; filename: string } | null>(null);
 
-  const [text, setText] = useState(SAMPLE_TEXT_EN);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [activeProject, setActiveProject] = useState<OneVoiceProject | null>(null);
+  const [isLoadingProjects, setIsLoadingProjects] = useState(false);
+  const [projectError, setProjectError] = useState<string | null>(null);
+
+  // Utility Voices & Clone state
+  const [text, setText] = useState(SAMPLE_TEXT_VI);
   const [languages, setLanguages] = useState<LanguageOption[]>(DEFAULT_LANGUAGES);
   const [voices, setVoices] = useState<VoiceOption[]>(DEFAULT_VOICES);
-  const [langCode, setLangCode] = useState('a');
-  const [voice, setVoice] = useState('af_heart');
+  const [langCode, setLangCode] = useState('vi');
+  const [voice, setVoice] = useState('');
   const [speed, setSpeed] = useState(1.0);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -41,14 +72,33 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
 
-  // Voice Clone state
-  const [showClonePanel, setShowClonePanel] = useState(false);
   const [cloneName, setCloneName] = useState('');
   const [cloneRefText, setCloneRefText] = useState('');
   const [cloneFile, setCloneFile] = useState<File | null>(null);
   const [isCloning, setIsCloning] = useState(false);
   const [cloneMessage, setCloneMessage] = useState<string | null>(null);
   const [cloneError, setCloneError] = useState<string | null>(null);
+
+  const toggleUiLang = () => {
+    setUiLang((prev) => {
+      const next: UiLang = prev === 'vi' ? 'en' : 'vi';
+      window.localStorage.setItem('onevoice_ui_lang', next);
+      return next;
+    });
+  };
+
+  const refreshProjectsList = async () => {
+    setIsLoadingProjects(true);
+    setProjectError(null);
+    try {
+      const list = await listProjects();
+      setProjects(list);
+    } catch (err) {
+      setProjectError(err instanceof Error ? err.message : 'Failed to load projects.');
+    } finally {
+      setIsLoadingProjects(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -60,17 +110,19 @@ export function App() {
       setApiChecked(true);
 
       if (!healthData) return;
+      await refreshProjectsList();
+
       try {
         const data = await fetchVoices();
         if (!active) return;
-        if (data.languages.length > 0) {
-          setLanguages(data.languages);
-        }
+        if (data.languages.length > 0) setLanguages(data.languages);
         if (data.voices.length > 0) {
           setVoices(data.voices);
+          const defaultVi = data.voices.find((v) => v.lang_code === 'vi');
+          if (defaultVi) setVoice(defaultVi.id);
         }
       } catch {
-        // Keep fallback options if /api/voices fails
+        // Keep fallback options
       }
     }
 
@@ -82,60 +134,91 @@ export function App() {
 
   useEffect(() => {
     return () => {
-      if (audioUrl) {
-        URL.revokeObjectURL(audioUrl);
-      }
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
     };
   }, [audioUrl]);
+
+  const handleOpenProject = async (projectId: string) => {
+    setProjectError(null);
+    setIsLoadingProjects(true);
+    try {
+      const full = await getProject(projectId);
+      setActiveProject(full);
+      setProjectStep('script');
+      setViewMode('project');
+    } catch (err) {
+      setProjectError(err instanceof Error ? err.message : 'Failed to open project.');
+    } finally {
+      setIsLoadingProjects(false);
+    }
+  };
+
+  const handleCreateProject = async (title: string, cloneFromId: string | null) => {
+    setProjectError(null);
+    const created = await createProject({
+      title,
+      clone_settings_from: cloneFromId,
+    });
+    setActiveProject(created);
+    setProjectStep('script');
+    setViewMode('project');
+    const list = await listProjects();
+    setProjects(list);
+  };
+
+  const handleDeleteProject = async (projectId: string) => {
+    setProjectError(null);
+    await deleteProject(projectId);
+    if (activeProject?.id === projectId) {
+      setActiveProject(null);
+      setViewMode('home');
+    }
+    await refreshProjectsList();
+  };
+
+  const handleBackToHome = () => {
+    setViewMode('home');
+    void refreshProjectsList();
+  };
+
+  const handleProjectUpdated = (updated: OneVoiceProject) => {
+    setActiveProject(updated);
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === updated.id
+          ? {
+              ...p,
+              title: updated.title,
+              updatedAt: updated.updatedAt,
+              segmentCount: updated.segments.length,
+              totalDuration: updated.totalDuration,
+              lastRender: updated.lastRender,
+            }
+          : p,
+      ),
+    );
+  };
 
   const filteredVoices = useMemo(
     () => voices.filter((v) => v.lang_code === langCode),
     [voices, langCode],
   );
-
   const presetVoices = useMemo(
     () => filteredVoices.filter((v) => !v.is_cloned),
     [filteredVoices],
   );
-
   const clonedVoices = useMemo(
     () => filteredVoices.filter((v) => v.is_cloned),
     [filteredVoices],
   );
-
   const isVietnamese = langCode === 'vi';
 
-  const handleLanguageChange = (nextLang: string) => {
-    setLangCode(nextLang);
-    const firstMatch = voices.find((v) => v.lang_code === nextLang);
-    if (firstMatch) {
-      setVoice(firstMatch.id);
-    } else {
-      setVoice('');
-    }
-
-    if (nextLang === 'vi' && text === SAMPLE_TEXT_EN) {
-      setText(SAMPLE_TEXT_VI);
-    } else if (nextLang !== 'vi' && text === SAMPLE_TEXT_VI) {
-      setText(SAMPLE_TEXT_EN);
-    }
-
-    if (nextLang === 'vi') {
-      setShowClonePanel(true);
-    }
-  };
-
-  const handleSubmit = async (event: FormEvent) => {
+  const handleSubmitTestTts = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed) {
-      setError('Please enter some text to synthesize.');
-      return;
-    }
-
+    if (!trimmed) return;
     setError(null);
     setIsGenerating(true);
-
     try {
       const wavBlob = await synthesizeSpeech({
         text: trimmed,
@@ -143,18 +226,14 @@ export function App() {
         voice,
         speed,
       });
-      setLastTtsAudio({
-        blob: wavBlob,
-        filename: `onevoice-${voice || 'speech'}.wav`,
-      });
+      setLastTtsAudio({ blob: wavBlob, filename: `onevoice-${voice || 'speech'}.wav` });
       const nextUrl = URL.createObjectURL(wavBlob);
       setAudioUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return nextUrl;
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to generate speech.';
-      setError(message);
+      setError(err instanceof Error ? err.message : 'TTS failed.');
     } finally {
       setIsGenerating(false);
     }
@@ -164,17 +243,12 @@ export function App() {
     event.preventDefault();
     setCloneError(null);
     setCloneMessage(null);
-
-    if (!cloneName.trim()) {
-      setCloneError('Vui lòng nhập tên cho giọng clone.');
-      return;
-    }
-    if (!cloneRefText.trim()) {
-      setCloneError('Vui lòng nhập lời thoại mẫu tương ứng với file âm thanh.');
-      return;
-    }
-    if (!cloneFile) {
-      setCloneError('Vui lòng chọn file âm thanh mẫu (.wav hoặc .mp3).');
+    if (!cloneName.trim() || !cloneRefText.trim() || !cloneFile) {
+      setCloneError(
+        uiLang === 'vi'
+          ? 'Vui lòng điền đủ tên giọng, lời thoại mẫu và file âm thanh.'
+          : 'Please provide voice name, transcript, and sample audio file.',
+      );
       return;
     }
 
@@ -185,261 +259,328 @@ export function App() {
         ref_text: cloneRefText.trim(),
         audio_file: cloneFile,
       });
-
-      setVoices((prev) => {
-        const withoutDup = prev.filter((v) => v.id !== created.id);
-        return [created, ...withoutDup];
-      });
+      setVoices((prev) => [created, ...prev.filter((v) => v.id !== created.id)]);
       setLangCode('vi');
       setVoice(created.id);
       setCloneName('');
       setCloneRefText('');
       setCloneFile(null);
-      setCloneMessage(`Đã tạo và lưu giọng "${created.id}" thành công!`);
+      setCloneMessage(`Saved "${created.id}"`);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Voice cloning failed.';
-      setCloneError(message);
+      setCloneError(err instanceof Error ? err.message : 'Clone failed.');
     } finally {
       setIsCloning(false);
     }
   };
 
   const statusLabel = !apiChecked
-    ? 'Checking...'
+    ? t.checking
     : health
-      ? `API Online · ${health.cuda_available ? health.device || 'CUDA' : 'CPU'}`
-      : 'API Offline';
+      ? health.cuda_available
+        ? `${health.device?.replace('NVIDIA GeForce ', '').replace(' Laptop GPU', '') || 'GPU'} · ${t.ready}`
+        : `CPU · ${t.ready}`
+      : t.offline;
+
+  const pageTitle =
+    viewMode === 'project'
+      ? activeProject?.title || t.projects
+      : viewMode === 'exports'
+        ? t.exportsTitle
+        : viewMode === 'voices'
+          ? t.voiceBank
+          : t.sttTool;
 
   return (
-    <div className="page">
-      <main className="card">
-        <header className="header">
-          <div>
-            <h1>OneVoice Studio</h1>
-            <p className="subtitle">
-              Kokoro-82M &amp; VieNeu-TTS (TTS / Voice Clone) · Faster-Whisper (STT)
-            </p>
-          </div>
+    <div className="studio-shell">
+      <header className="studio-topbar">
+        <div className="topbar-left">
+          {viewMode === 'home' ? (
+            <div className="studio-brand">
+              <span className="studio-logo-mark" aria-hidden="true">
+                <Clapperboard size={19} />
+              </span>
+              <h1 className="studio-brand-title">{t.brandName}</h1>
+            </div>
+          ) : (
+            <div className="topbar-breadcrumb">
+              <button type="button" className="back-home-btn" onClick={handleBackToHome}>
+                <ArrowLeft size={16} />
+                <span>{t.home}</span>
+              </button>
+              <span className="breadcrumb-sep">/</span>
+              <h1 className="active-page-title">{pageTitle}</h1>
+            </div>
+          )}
+        </div>
+
+        {viewMode === 'project' && activeProject && (
+          <nav className="nav-tabs" aria-label="Steps">
+            <button
+              type="button"
+              className={`nav-tab ${projectStep === 'script' ? 'active' : ''}`}
+              onClick={() => setProjectStep('script')}
+            >
+              <Clapperboard size={15} />
+              <span>{t.stepScript}</span>
+            </button>
+            <button
+              type="button"
+              className={`nav-tab ${projectStep === 'review' ? 'active' : ''}`}
+              onClick={() => setProjectStep('review')}
+            >
+              <Eye size={15} />
+              <span>{t.stepReview}</span>
+            </button>
+          </nav>
+        )}
+
+        <div className="topbar-right">
+          {viewMode === 'home' && (
+            <div className="home-utility-links">
+              <button
+                type="button"
+                className="utility-nav-btn"
+                onClick={() => setViewMode('exports')}
+              >
+                <Film size={15} />
+                <span>{t.exportedLibrary}</span>
+              </button>
+              <button
+                type="button"
+                className="utility-nav-btn"
+                onClick={() => setViewMode('voices')}
+              >
+                <Mic size={15} />
+                <span>{t.voiceBank}</span>
+              </button>
+              <button
+                type="button"
+                className="utility-nav-btn"
+                onClick={() => setViewMode('stt')}
+              >
+                <FileAudio size={15} />
+                <span>{t.sttTool}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Nút chuyển nhanh VI / EN */}
+          <button
+            type="button"
+            className="lang-switch-btn"
+            onClick={toggleUiLang}
+            title="Switch UI Language (VI / EN)"
+          >
+            <Globe size={14} />
+            <span className={uiLang === 'vi' ? 'lang-active' : ''}>VI</span>
+            <span className="lang-sep">/</span>
+            <span className={uiLang === 'en' ? 'lang-active' : ''}>EN</span>
+          </button>
+
           <span
             className={`status-badge ${
               !apiChecked ? 'checking' : health ? 'online' : 'offline'
             }`}
           >
+            <span className="status-dot" />
             {statusLabel}
           </span>
-        </header>
+        </div>
+      </header>
 
-        <nav className="nav-tabs" aria-label="Chức năng chính">
-          <button
-            type="button"
-            className={`nav-tab ${activeTab === 'tts' ? 'active' : ''}`}
-            onClick={() => setActiveTab('tts')}
-          >
-            <Volume2 size={17} />
-            Text-to-Speech
-          </button>
-          <button
-            type="button"
-            className={`nav-tab ${activeTab === 'stt' ? 'active' : ''}`}
-            onClick={() => setActiveTab('stt')}
-          >
-            <FileAudio size={17} />
-            Speech-to-Text (Phụ đề)
-          </button>
-          <button
-            type="button"
-            className={`nav-tab ${activeTab === 'images' ? 'active' : ''}`}
-            onClick={() => setActiveTab('images')}
-          >
-            <ImageIcon size={17} />
-            Studio Hình ảnh (2D)
-          </button>
-        </nav>
+      <main
+        className={`studio-main ${
+          viewMode === 'voices' || viewMode === 'stt' ? 'narrow' : ''
+        }`}
+      >
+        {projectError && <div className="error-banner">{projectError}</div>}
 
-        {activeTab === 'stt' ? (
-          <SttTab lastTtsAudio={lastTtsAudio} />
-        ) : activeTab === 'images' ? (
-          <ImageStudioTab />
-        ) : (
-          <>
-
-        <form onSubmit={handleSubmit} className="form">
-          <div className="field">
-            <div className="label-row">
-              <label htmlFor="tts-text">
-                {isVietnamese ? 'Văn bản cần đọc' : 'Input Text'}
-              </label>
-              <span className="char-count">{text.length} / 5000</span>
-            </div>
-            <textarea
-              id="tts-text"
-              rows={5}
-              maxLength={5000}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder={
-                isVietnamese
-                  ? 'Nhập nội dung tiếng Việt cần chuyển thành giọng nói...'
-                  : 'Enter text to convert to speech...'
-              }
+        {viewMode === 'home' ? (
+          <HomePage
+            uiLang={uiLang}
+            projects={projects}
+            isLoading={isLoadingProjects}
+            apiOnline={Boolean(health)}
+            onOpenProject={(id) => void handleOpenProject(id)}
+            onCreateProject={handleCreateProject}
+            onDeleteProject={handleDeleteProject}
+          />
+        ) : viewMode === 'exports' ? (
+          <ExportedLibraryView
+            uiLang={uiLang}
+            onOpenProject={(id) => void handleOpenProject(id)}
+          />
+        ) : viewMode === 'project' && activeProject ? (
+          projectStep === 'script' ? (
+            <StoryWorkspaceTab
+              uiLang={uiLang}
+              project={activeProject}
+              languages={languages}
+              voices={voices}
+              onProjectUpdated={handleProjectUpdated}
+              onGoToReview={() => setProjectStep('review')}
             />
-          </div>
+          ) : (
+            <ReviewStudioTab
+              uiLang={uiLang}
+              project={activeProject}
+              onProjectUpdated={handleProjectUpdated}
+            />
+          )
+        ) : viewMode === 'stt' ? (
+          <section className="utility-card">
+            <SttTab lastTtsAudio={lastTtsAudio} />
+          </section>
+        ) : (
+          <section className="utility-card">
+            <div className="clone-panel">
+              <div className="clone-header">
+                <h2>{t.cloneTitle}</h2>
+              </div>
 
-          <div className={`controls-grid ${isVietnamese ? 'controls-grid-2' : ''}`}>
-            <div className="field">
-              <label htmlFor="tts-lang">
-                {isVietnamese ? 'Ngôn ngữ / Mô hình' : 'Language / Engine'}
-              </label>
-              <select
-                id="tts-lang"
-                value={langCode}
-                onChange={(e) => handleLanguageChange(e.target.value)}
-              >
-                {languages.map((lang) => (
-                  <option key={lang.code} value={lang.code}>
-                    {lang.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="tts-voice">
-                {isVietnamese ? 'Giọng đọc (Preset & Clone)' : 'Voice Preset'}
-              </label>
-              <select
-                id="tts-voice"
-                value={voice}
-                onChange={(e) => setVoice(e.target.value)}
-              >
-                {clonedVoices.length > 0 && (
-                  <optgroup label="Giọng đã Clone (Saved)">
-                    {clonedVoices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        [Clone] {v.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                <optgroup label={isVietnamese ? 'Giọng có sẵn (Preset)' : 'Preset Voices'}>
-                  {presetVoices.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
-            </div>
-
-            {!isVietnamese && (
-              <div className="field">
-                <div className="label-row">
-                  <label htmlFor="tts-speed">Speed</label>
-                  <span className="speed-value">{speed.toFixed(2)}x</span>
+              <form onSubmit={handleCloneSubmit} className="form">
+                <div className="controls-grid controls-grid-2">
+                  <div className="field">
+                    <label htmlFor="clone-name">{t.cloneName}</label>
+                    <input
+                      id="clone-name"
+                      type="text"
+                      value={cloneName}
+                      onChange={(e) => setCloneName(e.target.value)}
+                      placeholder="LinhNga, Narrator..."
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="clone-file">{t.cloneFile}</label>
+                    <input
+                      id="clone-file"
+                      type="file"
+                      accept=".wav,.mp3,.flac,.ogg,.m4a,audio/*"
+                      onChange={(e) => setCloneFile(e.target.files?.[0] ?? null)}
+                    />
+                  </div>
                 </div>
-                <input
-                  id="tts-speed"
-                  type="range"
-                  min={0.5}
-                  max={2.0}
-                  step={0.05}
-                  value={speed}
-                  onChange={(e) => setSpeed(parseFloat(e.target.value))}
+
+                <div className="field">
+                  <label htmlFor="clone-ref-text">{t.cloneRefText}</label>
+                  <textarea
+                    id="clone-ref-text"
+                    rows={2}
+                    value={cloneRefText}
+                    onChange={(e) => setCloneRefText(e.target.value)}
+                  />
+                </div>
+
+                {cloneError && <div className="error-banner">{cloneError}</div>}
+                {cloneMessage && <div className="success-banner">{cloneMessage}</div>}
+
+                <button type="submit" className="gold-btn" disabled={isCloning}>
+                  {isCloning ? t.cloning : t.cloneSubmit}
+                </button>
+              </form>
+            </div>
+
+            <div className="utility-divider" />
+
+            <h2 className="section-title">{t.testTtsTitle}</h2>
+
+            <form onSubmit={handleSubmitTestTts} className="form">
+              <div className="field">
+                <textarea
+                  id="tts-text"
+                  rows={3}
+                  maxLength={5000}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
                 />
               </div>
-            )}
-          </div>
 
-          {error && <div className="error-banner">{error}</div>}
-
-          <div className="action-row">
-            <button type="submit" className="submit-btn" disabled={isGenerating || !voice}>
-              {isGenerating
-                ? 'Đang tạo âm thanh...'
-                : isVietnamese
-                  ? 'Tạo giọng nói (VieNeu-TTS)'
-                  : 'Generate Speech (Kokoro)'}
-            </button>
-
-            <button
-              type="button"
-              className="secondary-btn"
-              onClick={() => setShowClonePanel((prev) => !prev)}
-            >
-              {showClonePanel ? 'Ẩn Voice Clone' : '+ Tạo giọng Clone mới'}
-            </button>
-          </div>
-        </form>
-
-        {audioUrl && (
-          <section className="audio-result">
-            <h2>{isVietnamese ? 'Kết quả âm thanh' : 'Generated Audio'}</h2>
-            <audio controls autoPlay src={audioUrl} className="audio-player" />
-            <a
-              href={audioUrl}
-              download={`onevoice-${voice || 'speech'}.wav`}
-              className="download-link"
-            >
-              Download WAV
-            </a>
-          </section>
-        )}
-
-        {showClonePanel && (
-          <section className="clone-panel">
-            <div className="clone-header">
-              <h2>Voice Clone (VieNeu-TTS)</h2>
-              <p className="subtitle">
-                Tải lên đoạn âm thanh mẫu (.wav / .mp3, 3–10 giây), nhập lời thoại mẫu tương ứng và
-                đặt tên để lưu dùng lâu dài.
-              </p>
-            </div>
-
-            <form onSubmit={handleCloneSubmit} className="form">
               <div className="controls-grid controls-grid-2">
                 <div className="field">
-                  <label htmlFor="clone-name">Tên giọng (Voice Name)</label>
-                  <input
-                    id="clone-name"
-                    type="text"
-                    value={cloneName}
-                    onChange={(e) => setCloneName(e.target.value)}
-                    placeholder="Ví dụ: GiongMinh, MC_Nu..."
-                  />
+                  <label htmlFor="tts-lang">{t.languageLabel}</label>
+                  <select
+                    id="tts-lang"
+                    value={langCode}
+                    onChange={(e) => {
+                      const nextLang = e.target.value;
+                      setLangCode(nextLang);
+                      const first = voices.find((v) => v.lang_code === nextLang);
+                      setVoice(first ? first.id : '');
+                    }}
+                  >
+                    {languages.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        {lang.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="field">
-                  <label htmlFor="clone-file">File âm thanh mẫu (.wav / .mp3)</label>
-                  <input
-                    id="clone-file"
-                    type="file"
-                    accept=".wav,.mp3,.flac,.ogg,.m4a,audio/*"
-                    onChange={(e) => setCloneFile(e.target.files?.[0] ?? null)}
-                  />
+                  <label htmlFor="tts-voice">{t.voiceLabel}</label>
+                  <select
+                    id="tts-voice"
+                    value={voice}
+                    onChange={(e) => setVoice(e.target.value)}
+                  >
+                    {clonedVoices.length > 0 && (
+                      <optgroup label={t.clonedVoicesGroup}>
+                        {clonedVoices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            [Clone] {v.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label={t.presetVoicesGroup}>
+                      {presetVoices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
                 </div>
               </div>
 
-              <div className="field">
-                <label htmlFor="clone-ref-text">Lời thoại mẫu tương ứng</label>
-                <textarea
-                  id="clone-ref-text"
-                  rows={2}
-                  value={cloneRefText}
-                  onChange={(e) => setCloneRefText(e.target.value)}
-                  placeholder="Nhập chính xác nội dung được nói trong file âm thanh mẫu..."
-                />
-              </div>
+              {!isVietnamese && (
+                <div className="field">
+                  <div className="label-row">
+                    <label htmlFor="tts-speed">Speed</label>
+                    <span className="speed-value">{speed.toFixed(2)}x</span>
+                  </div>
+                  <input
+                    id="tts-speed"
+                    type="range"
+                    min={0.5}
+                    max={2.0}
+                    step={0.05}
+                    value={speed}
+                    onChange={(e) => setSpeed(parseFloat(e.target.value))}
+                  />
+                </div>
+              )}
 
-              {cloneError && <div className="error-banner">{cloneError}</div>}
-              {cloneMessage && <div className="success-banner">{cloneMessage}</div>}
+              {error && <div className="error-banner">{error}</div>}
 
-              <button type="submit" className="clone-submit-btn" disabled={isCloning}>
-                {isCloning ? 'Đang trích xuất & lưu giọng...' : 'Lưu giọng Clone mới'}
+              <button type="submit" className="submit-btn" disabled={isGenerating || !voice}>
+                {isGenerating ? t.generatingTts : t.testTtsBtn}
               </button>
             </form>
+
+            {audioUrl && (
+              <div className="audio-result">
+                <audio controls autoPlay src={audioUrl} className="audio-player" />
+                <a
+                  href={audioUrl}
+                  download={`onevoice-${voice || 'speech'}.wav`}
+                  className="download-link"
+                >
+                  {t.downloadWav}
+                </a>
+              </div>
+            )}
           </section>
-        )}
-          </>
         )}
       </main>
     </div>

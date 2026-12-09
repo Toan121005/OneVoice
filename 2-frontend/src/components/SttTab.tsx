@@ -18,6 +18,7 @@ import type {
 
 interface SttTabProps {
   lastTtsAudio: { blob: Blob; filename: string } | null;
+  onSrtGenerated?: (srtText: string) => void;
 }
 
 function formatSeconds(seconds: number): string {
@@ -36,7 +37,7 @@ function downloadTextFile(content: string, filename: string, mimeType: string) {
   URL.revokeObjectURL(url);
 }
 
-export function SttTab({ lastTtsAudio }: SttTabProps) {
+export function SttTab({ lastTtsAudio, onSrtGenerated }: SttTabProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [audioFile, setAudioFile] = useState<File | null>(null);
@@ -90,6 +91,7 @@ export function SttTab({ lastTtsAudio }: SttTabProps) {
         max_words: splitMode === 'words' ? maxWords : undefined,
       });
       setResult(response);
+      onSrtGenerated?.(response.srt);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Không thể nhận diện giọng nói từ file này.';

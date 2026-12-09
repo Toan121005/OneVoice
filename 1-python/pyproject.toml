@@ -36,6 +36,6 @@ explicit = true
 torch = { index = "pytorch-cu126" }
 
 [tool.setuptools]
-py-modules = ["main", "tts", "vieneu_service", "stt_service", "image_service"]
+py-modules = ["main", "tts", "vieneu_service", "stt_service", "image_service", "project_service"]
 
 
